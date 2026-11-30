@@ -23,9 +23,16 @@ export const denyAccess = (req, res) =>
   res.sendStatus(req.session["currentUser"] ? 403 : 401);
 
 // Loads the quiz in :quizId and the user's role in its course. Otherwise it
-// answers the request itself and resolves to null. For students, an
-// unpublished quiz is a 404, as if it didn't exist.
+// answers the request itself and resolves to null:
+// - 401 when signed out, before looking anything up, so a signed-out request
+//   can't tell whether a quiz exists;
+// - 404 when there's no such quiz, and for students when it's unpublished;
+// - 403 when signed in but not in the quiz's course.
 export async function loadQuiz(req, res) {
+  if (!req.session["currentUser"]) {
+    denyAccess(req, res);
+    return null;
+  }
   const quiz = await quizModel.findById(req.params.quizId);
   const role = quiz ? await courseRole(req, quiz.course) : null;
   if (!quiz || (role === "STUDENT" && !quiz.published)) {

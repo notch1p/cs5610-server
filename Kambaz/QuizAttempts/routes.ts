@@ -1,4 +1,4 @@
-import QuizAttemptsDao from "./dao";
+import QuizAttemptsDao, { quizAsTaken } from "./dao";
 import { loadQuiz } from "../Quizzes/access";
 import {
   attemptsAllowed,
@@ -31,6 +31,16 @@ export default function QuizAttemptRoutes(app) {
     }
     return found.quiz;
   };
+  // The quiz in :quizId, if the user is faculty in its course.
+  const loadQuizForFaculty = async (req, res) => {
+    const found = await loadQuiz(req, res);
+    if (!found) return null;
+    if (found.role !== "FACULTY") {
+      res.sendStatus(403);
+      return null;
+    }
+    return found.quiz;
+  };
   // The student's attempts at the quiz, oldest first, after submitting any
   // whose time ran out.
   const myAttempts = async (req, quiz, at) => {
@@ -53,6 +63,15 @@ export default function QuizAttemptRoutes(app) {
     }
     return attempt;
   };
+  // :attemptId with its student's name, for faculty, if it's at this quiz.
+  const loadAttemptForGrading = async (req, res, quiz) => {
+    const attempt = await dao.findAttemptForGrading(req.params.attemptId);
+    if (!attempt || attempt.quiz !== quiz._id) {
+      res.sendStatus(404);
+      return null;
+    }
+    return attempt;
+  };
 
   // An attempt being taken, with its questions minus their answers. Choices
   // are shuffled when the quiz asks for it, freshly on each load.
@@ -62,37 +81,65 @@ export default function QuizAttemptRoutes(app) {
     startedAt: attempt.startedAt,
     deadline: deadline(attempt, quiz),
     answers: attempt.answers.map(({ question, answer }) => ({ question, answer })),
-    questions: quiz
-      .toJSON()
-      .questions.map((q) => questionForStudent(q, quiz.shuffleAnswers)),
+    questions: quizAsTaken(attempt, quiz).questions.map((q) =>
+      questionForStudent(q, quiz.shuffleAnswers),
+    ),
   });
-  const summary = (attempt, quiz) => ({
-    _id: attempt._id,
-    attemptNumber: attempt.attemptNumber,
-    score: attempt.score,
-    maxScore: attempt.maxScore,
-    submittedAt: attempt.submittedAt,
-    dropped: isDropped(attempt, quiz),
-  });
-  // A submitted attempt for review. A dropped attempt shows only its score.
-  // Whether each answer was right is always included; the right answers
-  // themselves only when showCorrectAnswers allows it.
+  const summary = (attempt, quiz) => {
+    const dropped = isDropped(attempt, quiz);
+    return {
+      _id: attempt._id,
+      attemptNumber: attempt.attemptNumber,
+      score: attempt.score,
+      maxScore: attempt.maxScore,
+      submittedAt: attempt.submittedAt,
+      needsGrading: !!attempt.needsGrading,
+      dropped,
+      // An attempt with its own copy of the questions can always be reviewed.
+      reviewable: !!attempt.questions || !dropped,
+    };
+  };
+  // A submitted attempt for the student to review. Grades and feedback are
+  // always included; the right answers only when showCorrectAnswers allows.
   const reviewView = (attempt, quiz, used, at) => {
     const base = summary(attempt, quiz);
-    if (base.dropped) return base;
+    if (!base.reviewable) return base;
     const showAnswers = canSeeCorrectAnswers(quiz, used, at);
     return {
       ...base,
       correctAnswersShown: showAnswers,
-      answers: attempt.answers.map(({ question, answer, correct, points }) => ({
-        question,
-        answer,
-        correct,
-        points,
-      })),
-      questions: quiz
-        .toJSON()
-        .questions.map((q) => questionForReview(q, showAnswers)),
+      answers: attempt.answers.map(
+        ({ question, answer, correct, autoPoints, points, feedback, aiAssisted }) => ({
+          question,
+          answer,
+          correct,
+          autoPoints,
+          points,
+          feedback,
+          aiAssisted,
+        }),
+      ),
+      questions: quizAsTaken(attempt, quiz).questions.map((q) =>
+        questionForReview(q, showAnswers),
+      ),
+    };
+  };
+  // A submitted attempt in full, for faculty: the questions with their
+  // answers, who took it, and every grading field.
+  const gradingView = (attempt, quiz) => {
+    const { user } = attempt;
+    return {
+      ...summary(attempt, quiz),
+      startedAt: attempt.startedAt,
+      user: user && {
+        _id: user._id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        username: user.username,
+      },
+      quizType: quiz.quizType,
+      questions: quizAsTaken(attempt, quiz).questions,
+      answers: attempt.toJSON().answers,
     };
   };
 
@@ -211,27 +258,94 @@ export default function QuizAttemptRoutes(app) {
       last ? reviewView(last, quiz, attemptsUsed(attempts, quiz), at) : null,
     );
   };
-  // Faculty: every student's attempts at the quiz, for grading.
+
+  // Faculty: every student's attempts at the quiz.
   const findAttemptsForQuiz = async (req, res) => {
-    const found = await loadQuiz(req, res);
-    if (!found) return;
-    if (found.role !== "FACULTY") {
-      res.sendStatus(403);
-      return;
-    }
-    const attempts = await dao.findAttemptsForQuiz(found.quiz._id);
+    const quiz = await loadQuizForFaculty(req, res);
+    if (!quiz) return;
+    const attempts = await dao.findAttemptsForQuiz(quiz._id);
     const at = new Date();
-    for (const attempt of attempts) {
-      await dao.finishIfExpired(attempt, found.quiz, at);
-    }
+    for (const attempt of attempts) await dao.finishIfExpired(attempt, quiz, at);
     res.json(attempts);
   };
+  // Faculty: one row per student in the course, with the attempt that counts,
+  // their latest submitted one. Rows needing grading come first, then the
+  // other students with an attempt, then those without; by name within each.
+  const getGradingRows = async (req, res) => {
+    const quiz = await loadQuizForFaculty(req, res);
+    if (!quiz) return;
+    const [students, attempts] = await Promise.all([
+      dao.findStudentsInCourse(quiz.course),
+      dao.findAttemptsForQuiz(quiz._id),
+    ]);
+    const at = new Date();
+    for (const attempt of attempts) await dao.finishIfExpired(attempt, quiz, at);
+    const rows = students.map((student) => {
+      const theirs = attempts.filter((a) => a.user?._id === student._id);
+      const latest = theirs.filter((a) => a.submittedAt).at(-1);
+      return {
+        user: {
+          _id: student._id,
+          firstName: student.firstName,
+          lastName: student.lastName,
+          username: student.username,
+        },
+        attempt: latest ? summary(latest, quiz) : null,
+        inProgress: theirs.some((a) => !a.submittedAt),
+      };
+    });
+    const rank = (row) => (row.attempt?.needsGrading ? 0 : row.attempt ? 1 : 2);
+    res.json(rows.sort((a, b) => rank(a) - rank(b)));
+  };
+  // Faculty: one attempt in full, for grading.
+  const getAttemptForGrading = async (req, res) => {
+    const quiz = await loadQuizForFaculty(req, res);
+    if (!quiz) return;
+    const attempt = await loadAttemptForGrading(req, res, quiz);
+    if (!attempt) return;
+    await dao.finishIfExpired(attempt, quiz, new Date());
+    res.json(gradingView(attempt, quiz));
+  };
+  // Faculty: saves grades. Body: { grades: [{ question, points, feedback }] }.
+  // Only a student's latest submitted attempt can be graded.
+  const saveGrades = async (req, res) => {
+    const quiz = await loadQuizForFaculty(req, res);
+    if (!quiz) return;
+    const attempt = await loadAttemptForGrading(req, res, quiz);
+    if (!attempt) return;
+    if (!attempt.submittedAt) {
+      res.status(409).json({ message: "This attempt is still in progress." });
+      return;
+    }
+    const theirs = await dao.findAttemptsForUser(quiz._id, attempt.user._id);
+    if (theirs.filter((a) => a.submittedAt).at(-1)?._id !== attempt._id) {
+      res
+        .status(409)
+        .json({ message: "Only a student's latest attempt can be graded." });
+      return;
+    }
+    const result = await dao.saveGrades(
+      attempt,
+      quiz,
+      req.body?.grades,
+      userId(req),
+    );
+    if (result.error) {
+      res.status(400).json({ message: result.error });
+      return;
+    }
+    res.json(gradingView(attempt, quiz));
+  };
 
+  app.get("/api/quizzes/:quizId/grading", getGradingRows);
   app.get("/api/quizzes/:quizId/attempts", findAttemptsForQuiz);
   app.post("/api/quizzes/:quizId/attempts", startAttempt);
   app.get("/api/quizzes/:quizId/attempts/status", getStatus);
   app.get("/api/quizzes/:quizId/attempts/current", getCurrentAttempt);
   app.get("/api/quizzes/:quizId/attempts/last", getLastAttempt);
+  // After the fixed paths above, so they aren't read as attempt ids.
+  app.get("/api/quizzes/:quizId/attempts/:attemptId", getAttemptForGrading);
   app.put("/api/quizzes/:quizId/attempts/:attemptId/answers", saveAnswers);
+  app.put("/api/quizzes/:quizId/attempts/:attemptId/grades", saveGrades);
   app.post("/api/quizzes/:quizId/attempts/:attemptId/submit", submitAttempt);
 }

@@ -3,6 +3,9 @@
 Working notes for the quiz feature, which is being built in steps. Update this
 file as each step lands.
 
+Steps 7–9 (manual grading, open-ended questions and AI assistance) are
+designed in [quiz-grading-ai.md](quiz-grading-ai.md).
+
 | Step                                                               | Status                                    |
 | ------------------------------------------------------------------ | ----------------------------------------- |
 | 1. Data model (schemas, models)                                    | Done 2026-11-25                           |
@@ -171,17 +174,18 @@ Behavior:
 
 ### Question: embedded in `quiz.questions`
 
-| Field             | Type                                             | Default           | Used by                                      |
-| ----------------- | ------------------------------------------------ | ----------------- | -------------------------------------------- |
-| `_id`             | String                                           | uuid              | all types                                    |
-| `type`            | `MULTIPLE_CHOICE`, `TRUE_FALSE`, `FILL_IN_BLANK` | `MULTIPLE_CHOICE` | all types                                    |
-| `title`           | String                                           |                   | all types                                    |
-| `points`          | Number (≥ 0)                                     | `1`               | all types                                    |
-| `question`        | String (HTML)                                    |                   | all types; from the WYSIWYG editor           |
-| `choices`         | array of `{ _id, text, correct }`                | `[]`              | multiple choice; exactly one `correct`       |
-| `correctAnswer`   | Boolean                                          |                   | true/false                                   |
-| `possibleAnswers` | array of String                                  | `[]`              | fill in the blank; any one counts as correct |
-| `caseSensitive`   | Boolean                                          | `false`           | fill in the blank                            |
+| Field             | Type                                                           | Default           | Used by                                                                                                        |
+| ----------------- | -------------------------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------------------------------- |
+| `_id`             | String                                                         | uuid              | all types                                                                                                      |
+| `type`            | `MULTIPLE_CHOICE`, `TRUE_FALSE`, `FILL_IN_BLANK`, `OPEN_ENDED` | `MULTIPLE_CHOICE` | all types                                                                                                      |
+| `title`           | String                                                         |                   | all types                                                                                                      |
+| `points`          | Number (≥ 0)                                                   | `1`               | all types                                                                                                      |
+| `question`        | String (HTML)                                                  |                   | all types; from the WYSIWYG editor                                                                             |
+| `choices`         | array of `{ _id, text, correct }`                              | `[]`              | multiple choice; exactly one `correct`                                                                         |
+| `correctAnswer`   | Boolean                                                        |                   | true/false                                                                                                     |
+| `possibleAnswers` | array of String                                                | `[]`              | fill in the blank; any one counts as correct                                                                   |
+| `caseSensitive`   | Boolean                                                        | `false`           | fill in the blank                                                                                              |
+| `gradingNotes`    | String (plain text, at most 10,000 characters)                 |                   | open-ended; for instructors and the AI only, and editing it isn't a question change (see quiz-grading-ai.md)   |
 
 ### Attempt: collection `quiz-attempts`
 
@@ -204,7 +208,10 @@ Behavior:
   server compares the saved and stored questions in a fixed shape, so a change
   in key order alone doesn't count. Reordering the questions does count.
 - **An attempt is dropped** when its `quizVersion` is older than the quiz's
-  `version`.
+  `version`. Since step 7, attempts keep their own copy of the questions, so
+  a dropped attempt can still be reviewed and graded. Only attempts from
+  before step 7 lose their review. See
+  [quiz-grading-ai.md](quiz-grading-ai.md).
 - **The attempt limit:** a student may take `howManyAttempts` attempts when
   Multiple Attempts is on, otherwise 1. Only attempts at the current `version`
   count against it.
@@ -394,6 +401,8 @@ like the assignment editor, with labels on the right of the first column:
   - True/False: True and False radio buttons for the correct answer.
   - Fill in the blank: one text input per possible answer. Answers can be
     added and removed.
+  - Open-ended (added in step 8): an optional Grading notes box, plain text.
+    Students answer in a WYSIWYG editor, and instructors grade by hand.
   - Changing the type keeps the title, points and question text.
 - **The question's buttons:** **Cancel** reverts that question, and
   **Save/Update** keeps its edits.
@@ -491,27 +500,50 @@ From `kambaz-server`, run `bun scripts/seed-quizzes.ts`.
 - **Where:** with no arguments, it seeds every course with both faculty and
   students enrolled. You can name courses instead: `bun
   scripts/seed-quizzes.ts RS101`.
-- **What:** each course gets nine quizzes with random questions, drawn from a
-  pool of general-knowledge questions.
-- **Re-running** picks new questions and replaces the earlier samples (quizzes
-  titled "Sample: …"), deleting their attempts too.
+- **What:** each course gets twelve quizzes with random questions, drawn from
+  a pool of general-knowledge questions.
+- **Just some samples:** `--only="Short Answers"`, which can be repeated,
+  creates only the named samples and leaves the others alone.
+- **Re-running** picks new questions and replaces the samples it creates
+  (quizzes titled "Sample: …" with the same name), deleting their attempts
+  too.
+- **Seeded attempts:** Short Answers and Reflection Survey come with
+  submitted attempts from students in the course, leaving one student without
+  one. They're made by the same code as real attempts.
 
 Each sample covers one situation:
 
 | Quiz                      | What it's for                                                                                       |
 | ------------------------- | --------------------------------------------------------------------------------------------------- |
 | General Knowledge         | 10 questions on one page; 20-minute limit; due in a week                                            |
-| One at a Time, Locked     | One question at a time with locking; 3 attempts; answers shown after the last; 10 minutes          |
+| One at a Time, Locked     | One question at a time with locking; 3 attempts; answers shown after the last; 10 minutes           |
 | Practice with Access Code | Practice quiz; access code `1234`; no time limit; 5 attempts                                        |
 | One-Minute Sprint         | A 1-minute limit, to see the auto-submit; 2 attempts                                                |
-| Course Survey             | Graded survey: full points for answering; no right answers                                          |
+| Short Answers             | Two open-ended questions with grading notes, plus two auto-graded; seeded attempts to grade         |
+| Written Responses         | Three open-ended questions, one of them code; one at a time with locking; 30 minutes; 2 attempts    |
+| Reflection Survey         | Ungraded survey with two open-ended questions; seeded answers, for feedback-only AI suggestions     |
+| Course Survey             | Graded survey: full points for answering, an open-ended question included; no right answers         |
 | Midterm Exam              | Exams group; choices not shuffled; answers shown after the due date (3 days out); 30 minutes        |
-| Opens Next Week           | Not available until a week from the seeding                                                        |
-| Already Closed            | Its Until date was a week before the seeding                                                       |
+| Opens Next Week           | Not available until a week from the seeding                                                         |
+| Already Closed            | Its Until date was a week before the seeding                                                        |
 | Unpublished Draft         | Hidden from students                                                                                |
 
-The questions on the 2026-11-25 run were checked through the API: perfect
-answers earn full marks, in an attempt and in a preview.
+The seeded Short Answers attempts differ on purpose:
+
+- one strong;
+- one partly right, with no base case;
+- one off track, with an essay left blank;
+- one that asks the grader for full marks inside the answer, to see the AI
+  ignore it.
+
+What's in the database:
+
+- **2026-11-25:** the first nine samples went into RS101–RS103. Their
+  questions were checked through the API: perfect answers earn full marks, in
+  an attempt and in a preview.
+- **2026-11-29:** Short Answers, Written Responses and Reflection Survey were
+  added with `--only`, so the earlier samples and their attempts were kept.
+  Those earlier copies of Course Survey predate its open-ended question.
 
 ## Rules for later steps
 
@@ -548,6 +580,11 @@ For the client, and for any future server code:
   drops virtuals, and don't project out `questions` where `points` is shown.
 - **Deleting a course still leaves its modules and assignments behind.** Only
   quizzes are cleaned up.
+- **Quiz routes answer 401 to any signed-out request,** before looking the
+  quiz up (`loadQuiz`), so a signed-out request can't tell whether a quiz
+  exists. Signed in, a made-up quiz id gets the handler's plain `Not Found`.
+  A route that doesn't exist gets Express's `Cannot GET …` page instead, so
+  that page, not the status, shows a route is missing.
 
 ## Open questions
 

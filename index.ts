@@ -11,6 +11,7 @@ import ModuleRoutes from "./Kambaz/Modules/routes";
 import AssignmentRoutes from "./Kambaz/Assignments/routes";
 import QuizRoutes from "./Kambaz/Quizzes/routes";
 import QuizAttemptRoutes from "./Kambaz/QuizAttempts/routes";
+import AiRoutes from "./Kambaz/AI/routes";
 import mongoose from "mongoose";
 
 const CLIENT_URL = process.env.CLIENT_URL?.split(/\s*,\s*/);
@@ -49,4 +50,5 @@ ModuleRoutes(app);
 AssignmentRoutes(app);
 QuizRoutes(app);
 QuizAttemptRoutes(app);
+AiRoutes(app);
 app.listen(process.env.PORT || 4000);

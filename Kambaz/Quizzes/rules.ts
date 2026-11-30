@@ -84,7 +84,8 @@ export function questionForStudent(question, shuffle = false) {
 }
 
 // A question for reviewing an attempt: the student view, plus the right
-// answer when the student may see it.
+// answer when the student may see it. Open-ended questions have none to show;
+// their grading notes are for instructors only.
 export function questionForReview(question, showAnswer: boolean) {
   const view = questionForStudent(question);
   if (!showAnswer) return view;
@@ -112,7 +113,9 @@ function shuffled<T>(items: T[]) {
 }
 
 // The questions in a fixed shape and key order, for telling whether a save
-// really changed them. Raw JSON can differ in key order alone.
+// really changed them. Raw JSON can differ in key order alone. Grading notes
+// are left out on purpose: students never see them, and instructors refine
+// rubrics after submissions arrive, so editing them mustn't drop attempts.
 export function questionsKey(questions) {
   return JSON.stringify(
     questions.map((q) => ({

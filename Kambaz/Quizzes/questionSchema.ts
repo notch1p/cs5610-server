@@ -20,7 +20,7 @@ const questionSchema = new mongoose.Schema(
     _id: stringId(),
     type: {
       type: String,
-      enum: ["MULTIPLE_CHOICE", "TRUE_FALSE", "FILL_IN_BLANK"],
+      enum: ["MULTIPLE_CHOICE", "TRUE_FALSE", "FILL_IN_BLANK", "OPEN_ENDED"],
       default: "MULTIPLE_CHOICE",
     },
     title: String,
@@ -33,6 +33,13 @@ const questionSchema = new mongoose.Schema(
     // FILL_IN_BLANK: typing any of these counts as correct.
     possibleAnswers: [String],
     caseSensitive: { type: Boolean, default: false },
+    // OPEN_ENDED: no fixed answer, so instructors grade by hand. These notes
+    // (a rubric, a reference answer) are plain text for instructors and the
+    // AI only; students never get them.
+    gradingNotes: {
+      type: String,
+      maxlength: [10_000, "Grading notes can be at most 10,000 characters."],
+    },
   },
   { id: false },
 );
