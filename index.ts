@@ -13,6 +13,7 @@ import QuizRoutes from "./Kambaz/Quizzes/routes";
 import QuizAttemptRoutes from "./Kambaz/QuizAttempts/routes";
 import AiRoutes from "./Kambaz/AI/routes";
 import mongoose from "mongoose";
+import compression from "compression"
 
 const CLIENT_URL = process.env.CLIENT_URL?.split(/\s*,\s*/);
 const MONGODB_URI = process.env.MONGODB_URI;
@@ -39,6 +40,7 @@ if (process.env.SERVER_ENV !== "development") {
   };
 }
 app.use(session(sessionOptions));
+app.use(compression())
 // Above the 100 kB default: quiz drafts carry the editor's HTML.
 app.use(express.json({ limit: "2mb" }));
 Lab5(app);
