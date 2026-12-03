@@ -13,12 +13,20 @@ import QuizRoutes from "./Kambaz/Quizzes/routes";
 import QuizAttemptRoutes from "./Kambaz/QuizAttempts/routes";
 import AiRoutes from "./Kambaz/AI/routes";
 import mongoose from "mongoose";
-import compression from "compression"
+import compression from "compression";
+import Lab6 from "./Kambaz/Lab6";
 
 const CLIENT_URL = process.env.CLIENT_URL?.split(/\s*,\s*/);
 const MONGODB_URI = process.env.MONGODB_URI;
-await mongoose.connect(MONGODB_URI, { dbName: "kambaz" });
-
+let MONGOOSE_STATUS = true,
+  MONGOOSE_NOTE = "All good",
+  MONGOOSE_DATABASE = "mongodb://[REDACTED]";
+try {
+  await mongoose.connect(MONGODB_URI, { dbName: "kambaz" });
+} catch (e) {
+  MONGOOSE_STATUS = false;
+  MONGOOSE_NOTE = e.toString();
+}
 const app = express();
 app.use(
   cors({
@@ -40,10 +48,18 @@ if (process.env.SERVER_ENV !== "development") {
   };
 }
 app.use(session(sessionOptions));
-app.use(compression())
+app.use(compression());
 // Above the 100 kB default: quiz drafts carry the editor's HTML.
 app.use(express.json({ limit: "2mb" }));
+app.get("/lab6/status", (req, res) =>
+  res.send({
+    mongo: MONGOOSE_STATUS,
+    database: MONGOOSE_DATABASE,
+    note: MONGOOSE_NOTE,
+  }),
+);
 Lab5(app);
+Lab6(app);
 Hello(app);
 UserRoutes(app);
 CourseRoutes(app);
