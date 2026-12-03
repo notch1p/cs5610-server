@@ -20,6 +20,7 @@ const deleteTodo = (n) => model.deleteOne({ $or: [{ title: n }, { _id: n }] });
 const createTodo = (u) => model.create({ ...u, _id: uuidv4() });
 
 export default function Todo(app) {
+  app.get("/lab6/todos", async (req, res) => res.json(await getTodos()));
   app.post("/lab6/todos", async (req, res) => {
     const t = await createTodo(req.body);
     res.json(t);
