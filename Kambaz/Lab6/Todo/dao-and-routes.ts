@@ -13,7 +13,7 @@ const schema = new mongoose.Schema(
   { collection: "todos" },
 );
 const model = mongoose.model("TodoModel", schema);
-const getTodos = () => model.find({ completed: true });
+const getTodos = () => model.find({ completed: false });
 const getTodo = (n) => model.findOne({ $or: [{ title: n }, { _id: n }] });
 const updateTodo = (id, t) => model.updateOne({ _id: id }, { $set: t });
 const deleteTodo = (n) => model.deleteOne({ $or: [{ title: n }, { _id: n }] });
