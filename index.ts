@@ -5,6 +5,7 @@ import cors from "cors";
 import UserRoutes from "./Kambaz/Users/routes";
 import "dotenv/config";
 import session from "express-session";
+import MongoStore from "connect-mongo";
 import CourseRoutes from "./Kambaz/Courses/routes";
 import EnrollmentRoutes from "./Kambaz/Enrollments/routes";
 import ModuleRoutes from "./Kambaz/Modules/routes";
@@ -34,18 +35,39 @@ app.use(
     origin: CLIENT_URL || "http://localhost:3000",
   }),
 );
+const development = process.env.SERVER_ENV === "development";
+// Each browser gets its own session, kept in MongoDB so that restarts and
+// deploys don't sign everyone out. If MongoDB couldn't be reached, sessions
+// stay in memory and /lab6/status reports the problem.
 const sessionOptions: session.SessionOptions = {
+  // Not the default "connect.sid": browsers may still hold old cookies of
+  // that name, set with a Domain attribute, which would be sent first and
+  // shadow the new host-only cookie.
+  name: "kambaz.sid",
   secret: process.env.SESSION_SECRET || "kambaz",
   resave: false,
   saveUninitialized: false,
+  store: MONGOOSE_STATUS
+    ? MongoStore.create({
+        client: mongoose.connection.getClient(),
+        dbName: "kambaz",
+        // Local servers share the database, but not the deployed sessions.
+        collectionName: development ? "sessions-dev" : "sessions",
+        ttl: 14 * 24 * 60 * 60, // seconds; MongoDB deletes expired sessions
+        // Rewrite an unchanged session's expiry at most once a day.
+        touchAfter: 24 * 60 * 60,
+      })
+    : undefined,
 };
-if (process.env.SERVER_ENV !== "development") {
+if (!development) {
+  // Render's proxy terminates HTTPS; trust it so the cookie can be Secure.
   sessionOptions.proxy = true;
-  sessionOptions.cookie = {
-    sameSite: "none",
-    secure: true,
-    domain: process.env.SERVER_URL,
-  };
+  // Host-only (no Domain attribute), so it belongs to whichever host serves
+  // the API. With the API on a subdomain of the client's site (see
+  // docs/deployment.md) it's a first-party cookie, which browsers don't block.
+  // SameSite=None still lets it work from another site, where the browser
+  // allows third-party cookies.
+  sessionOptions.cookie = { sameSite: "none", secure: true };
 }
 app.use(session(sessionOptions));
 app.use(compression());
